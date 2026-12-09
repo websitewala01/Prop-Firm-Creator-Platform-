@@ -1,0 +1,73 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function hasVerifiedAdminRecord() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.uid == request.auth.uid
+        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role in ['admin', 'creator']
+        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isCreator() {
+      return isSignedIn() && (
+        request.auth.token.role == 'creator' ||
+        request.auth.token.role == 'admin' ||
+        request.auth.token.creator == true ||
+        request.auth.token.admin == true ||
+        hasVerifiedAdminRecord()
+      );
+    }
+
+    function isValidImageUpload(maxSizeMb) {
+      return request.resource.size <= maxSizeMb * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // 0. Public Creator Portrait Photo (Admin Upload Only, Public Read)
+    match /portrait/{fileName} {
+      allow read: if true;
+      allow create, update: if isCreator() && isValidImageUpload(5);
+      allow delete: if isCreator();
+    }
+
+    // 1. Public Verified Certificates (Creator Upload Only, Public Read)
+    match /certificates/{certId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isCreator() && isValidImageUpload(5);
+      allow delete: if isCreator();
+    }
+
+    // 2. Public Prop Firm Logos (Creator Upload Only, Public Read)
+    match /firms/{firmId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isCreator() && isValidImageUpload(5);
+      allow delete: if isCreator();
+    }
+
+    // 3. Creator Trades of the Day Chart Screenshots (Creator Upload Only, Public Read)
+    match /tradesOfDay/{tradeId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isCreator() && isValidImageUpload(5);
+      allow delete: if isCreator();
+    }
+
+    // 4. Private Member Journal Screenshots (Owner Read/Write Only — NEVER Public)
+    match /users/{uid}/journal/{tradeId}/{fileName} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow create, update: if isSignedIn() && request.auth.uid == uid && isValidImageUpload(5);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // 5. Community Shared Chart Images (Authenticated Upload, Public Read)
+    match /community/{postId}/{fileName} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidImageUpload(4);
+      allow delete: if isCreator();
+    }
+  }
+}

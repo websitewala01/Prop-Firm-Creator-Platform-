@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /admin-private/
+
+Sitemap: https://prop-firm-trading-website.web.app/sitemap.xml

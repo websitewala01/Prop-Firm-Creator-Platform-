@@ -1,0 +1,113 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Verified Admin: Authenticated user whose UID is in 'admins/{uid}' with active == true
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // 1. Admin Collection (Users can check their own UID; client writes disabled)
+    match /admins/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // 2. Public Website Content (Themes, Funded $50K/$100K Plans, Mentorship Plans, Market Pairs)
+    match /siteConfig/{configId} {
+      allow read: if configId == 'publicState' || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /certificates/{certificateId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /propFirms/{firmId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /socialLinks/{linkId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /bestVideos/{videoId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 3. Market Bias 3-Way Voting (Upside / Neutral / Downside)
+    match /marketBiasPeriods/{periodId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+
+      match /votes/{voteId} {
+        allow read: if true;
+        allow create, update: if isSignedIn()
+          && request.auth.uid == voteId
+          && request.resource.data.direction in ['BULLISH', 'NEUTRAL', 'BEARISH'];
+        allow delete: if isOwner(voteId) || isAdmin();
+      }
+    }
+
+    // 4. Community Chat Hub (Instagram DM UI: Text + 24h Auto-Clean Photos + Reactions)
+    match /communityPosts/{postId} {
+      allow read: if resource.data.moderationStatus != 'hidden' || isAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.authorUid == request.auth.uid
+        && (
+          isValidString(request.resource.data.text, 1, 2000)
+          || (request.resource.data.images is list && request.resource.data.images.size() > 0)
+        )
+        && (!('imgExpiresAt' in request.resource.data) || request.resource.data.imgExpiresAt is int)
+        && (!('replyTo' in request.resource.data) || request.resource.data.replyTo == null || request.resource.data.replyTo is map)
+        && (!('edited' in request.resource.data) || request.resource.data.edited is bool)
+        && (!('pinned' in request.resource.data) || request.resource.data.pinned is bool)
+        && (!('isSelf' in request.resource.data) || request.resource.data.isSelf is bool);
+      allow update: if (isSignedIn()
+          && resource.data.authorUid == request.auth.uid
+          && request.resource.data.authorUid == resource.data.authorUid
+          && (
+            isValidString(request.resource.data.text, 1, 2000)
+            || (request.resource.data.images is list && request.resource.data.images.size() > 0)
+          ))
+        || (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']))
+        || isAdmin();
+      allow delete: if (isSignedIn() && resource.data.authorUid == request.auth.uid) || isAdmin();
+    }
+
+    // 5. Mentorship Enrollments & Community Moderation Reports (Write-Only for Visitors, Full Access for Admin)
+    match /mentorshipEnrollments/{enrollmentId} {
+      allow create: if isValidString(request.resource.data.name, 1, 120)
+        && isValidString(request.resource.data.email, 3, 160);
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /communityReports/{reportId} {
+      allow create: if isValidString(request.resource.data.reason, 1, 500);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // 6. Global Admin Full Access Across All Other Collections
+    match /{document=**} {
+      allow read, create, update, delete: if isAdmin();
+    }
+  }
+}
